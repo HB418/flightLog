@@ -10,7 +10,7 @@
   <!-- Leaflet (map) -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="css/styles.css?v=101"/>
+  <link rel="stylesheet" href="css/styles.css?v=116"/>
     <link rel="stylesheet" href="css/modal.css"/>
   <!-- Icons -->
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet"/>
@@ -353,6 +353,14 @@
         <option value="overhand">Overhand</option>
       </select>
 
+      <label for="fw-throw-type-select" style="margin-top:0.8rem;display:block;">Throw Type</label>
+      <select id="fw-throw-type-select" style="width:100%;">
+        <option value="flat">Flat</option>
+        <option value="hyzer">Hyzer</option>
+        <option value="anhyzer">Anhyzer</option>
+        <option value="roller">Roller</option>
+      </select>
+
       <label for="fw-disc-count-select" style="margin-top:0.8rem;display:block;">How many discs?</label>
       <select id="fw-disc-count-select" style="width:100%;">
         <option value="1">1</option>
@@ -394,6 +402,11 @@
         <div id="fw-distance-override-row" class="hide" style="margin-top:0.5rem;">
           <label for="fw-distance-override-input" style="font-size:0.8rem;">Distance between discs (ft)</label>
           <input type="number" id="fw-distance-override-input" style="width:100%;"/>
+        </div>
+        <div id="fw-flight-match-row" class="hide" style="margin-top:0.5rem;text-align:center;">
+          <p style="font-size:0.8rem;margin:0 0 0.3rem;">Flew as intended?</p>
+          <button type="button" id="fw-flight-match-yes-btn" class="paper-btn" style="min-height:0;padding:0.3rem 0.7rem;font-size:0.8rem;">Yes</button>
+          <button type="button" id="fw-flight-match-no-btn" class="paper-btn" style="min-height:0;padding:0.3rem 0.7rem;font-size:0.8rem;">No</button>
         </div>
         <div id="fw-results-block" class="hide" style="margin-top:0.5rem;font-size:0.85rem;text-align:center;"></div>
       </div>
@@ -571,18 +584,31 @@
 
   <!-- Add Disc: pick up to 10 colors -->
   <div id="add-disc-color-modal" class="custom-modal">
-    <div class="custom-modal-content" style="max-width:380px;width:90%;text-align:center;">
-      <h4>Disc Colors</h4>
-      <div id="add-disc-color-swatches" style="display:flex;flex-wrap:wrap;gap:0.4rem;justify-content:center;margin-bottom:0.75rem;min-height:2.25rem;"></div>
-      <input type="color" id="add-disc-color-input" value="#ff0000" style="width:60px;height:40px;border:none;padding:0;margin-bottom:0.5rem;"/>
-      <div>
-        <button id="add-disc-color-add-btn" class="paper-btn">Add Color</button>
+    <div class="custom-modal-content" style="max-width:560px;width:94vw;text-align:center;padding:1.25rem;position:relative;">
+      <button id="add-disc-color-save-btn" type="button" class="paper-btn disc-color-reversed-btn" style="position:absolute;top:0.6rem;left:0.6rem;min-height:0;padding:0.4rem 0.8rem;">Set Colors</button>
+      <button id="add-disc-color-cancel-btn" type="button" class="paper-btn disc-color-reversed-btn" style="position:absolute;top:0.6rem;right:0.6rem;min-height:0;width:2.2rem;height:2.2rem;padding:0;border-radius:50%;font-size:1.5rem;line-height:1;">&times;</button>
+
+      <div style="padding-top:2.6rem;">
+        <label for="disc-color-hue" style="display:block;font-size:1.15rem;font-weight:bold;text-align:left;margin-bottom:0.25rem;">Hue</label>
+        <input type="range" id="disc-color-hue" class="disc-color-slider" min="0" max="360" value="0"
+          style="background:linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);margin-bottom:0.75rem;"/>
+        <label for="disc-color-sat" style="display:block;font-size:1.15rem;font-weight:bold;text-align:left;margin-bottom:0.25rem;">Saturation</label>
+        <input type="range" id="disc-color-sat" class="disc-color-slider" min="0" max="100" value="100" style="margin-bottom:0.75rem;"/>
+        <label for="disc-color-val" style="display:block;font-size:1.15rem;font-weight:bold;text-align:left;margin-bottom:0.25rem;">Value</label>
+        <input type="range" id="disc-color-val" class="disc-color-slider" min="0" max="100" value="100"
+          style="background:linear-gradient(to right, #000, #fff);"/>
       </div>
+
+      <div style="display:flex;align-items:center;justify-content:center;gap:0.75rem;margin:2.25rem 0;">
+        <div id="disc-color-preview" class="disc-color-rect"></div>
+        <button id="add-disc-color-add-btn" type="button" class="paper-btn disc-color-rect disc-color-reversed-btn">Add</button>
+      </div>
+
+      <div id="add-disc-color-swatches" style="display:grid;grid-template-columns:repeat(5, 1fr);gap:0.6rem;justify-items:center;margin:2rem 0;"></div>
+
+      <button id="add-disc-color-remove-btn" type="button" class="paper-btn disc-color-reversed-btn" style="margin-top:0.25rem;">Remove</button>
+
       <div id="add-disc-color-status" class="modal-status-text"></div>
-      <div style="margin-top:0.75rem;">
-        <button id="add-disc-color-save-btn" class="paper-btn">Save</button>
-        <button id="add-disc-color-cancel-btn" class="paper-btn">Cancel</button>
-      </div>
     </div>
   </div>
 
@@ -971,11 +997,11 @@
   <script src="js/weather.js?v=4"></script>
   <script src="js/throw-tracking.js?v=2"></script>
   <script src="js/course-wizard.js?v=28"></script>
-  <script src="js/field-work.js?v=17"></script>
+  <script src="js/field-work.js?v=19"></script>
   <script src="js/admin-panel.js?v=25"></script>
-  <script src="js/round.js?v=22"></script>
+  <script src="js/round.js?v=23"></script>
   <script src="js/putt-practice.js?v=9"></script>
-  <script src="js/discs.js?v=16"></script>
+  <script src="js/discs.js?v=19"></script>
   <script src="js/og-mode.js?v=7"></script>
   <script src="js/main.js?v=137"></script>
   <script src="js/namePrompt.js?v=11"></script>

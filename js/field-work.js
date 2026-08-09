@@ -205,6 +205,7 @@ function handleFieldTeePlacementCancel() {
 
 let fieldWorkCurrentField = null; // the field record this setup screen is configuring a session for
 let fieldWorkShotType = 'backhand';
+let fieldWorkThrowType = 'flat'; // Hyzer/Flat/Anhyzer/Roller — the "Angle" half of the form matrix (Shot Type above is the "Grip" half)
 let fieldWorkNotes = '';
 let fieldWorkActiveDiscSlots = []; // [{discId, discName, color}] chosen at setup, up to 5
 let fieldWorkWeather = null; // fetched once when the map screen opens, saved with the session
@@ -212,6 +213,7 @@ let fieldWorkWeather = null; // fetched once when the map screen opens, saved wi
 async function openFieldWorkSetupScreen(field) {
   fieldWorkCurrentField = field;
   document.getElementById('fw-shot-type-select').value = 'backhand';
+  document.getElementById('fw-throw-type-select').value = 'flat';
   document.getElementById('fw-disc-count-select').value = '1';
   document.getElementById('fw-notes-input').value = '';
   await rebuildFieldWorkDiscSlots(1);
@@ -376,6 +378,7 @@ function handleFieldWorkSetupBack() {
 
 function handleFieldWorkSetupNext() {
   const shotType = document.getElementById('fw-shot-type-select').value;
+  const throwType = document.getElementById('fw-throw-type-select').value;
   const notes = document.getElementById('fw-notes-input').value.trim();
 
   const slots = Array.from(document.querySelectorAll('#fw-disc-slots-container .fw-disc-slot'));
@@ -395,6 +398,7 @@ function handleFieldWorkSetupNext() {
   }
 
   fieldWorkShotType = shotType;
+  fieldWorkThrowType = throwType;
   fieldWorkNotes = notes;
   fieldWorkActiveDiscSlots = discs;
 
@@ -415,6 +419,7 @@ let fwBaseDistance = 0;          // GPS-computed distance disc1 -> disc2 (feet)
 let fwCurrentBearing = 0;        // possibly slider-adjusted
 let fwCurrentDistance = 0;       // possibly user-typed override
 let fwArrowMarker = null;
+let fwFlightMatch = true; // "Flew as intended?" toggle on the review screen — feeds Flight Shape Match Rate
 
 // A colored dot for a marked disc landing spot — color matches whatever
 // was assigned to that disc during setup, falling back to a plain
@@ -556,6 +561,7 @@ function updateFieldWorkMapUI() {
   const discPickerRow = document.getElementById('fw-disc-picker-row');
   const arrowRow = document.getElementById('fw-arrow-adjust-row');
   const distanceRow = document.getElementById('fw-distance-override-row');
+  const flightMatchRow = document.getElementById('fw-flight-match-row');
   const resultsBlock = document.getElementById('fw-results-block');
   const markBtn = document.getElementById('fw-map-mark-btn');
   const saveBtn = document.getElementById('fw-map-save-btn');
@@ -563,6 +569,7 @@ function updateFieldWorkMapUI() {
   discPickerRow.classList.add('hide');
   arrowRow.classList.add('hide');
   distanceRow.classList.add('hide');
+  flightMatchRow.classList.add('hide');
   markBtn.classList.add('hide');
   saveBtn.classList.add('hide');
 
@@ -581,6 +588,7 @@ function updateFieldWorkMapUI() {
     instructions.textContent = 'Slide the arrow or edit the distance if it looks off, then Save.';
     arrowRow.classList.remove('hide');
     distanceRow.classList.remove('hide');
+    flightMatchRow.classList.remove('hide');
     saveBtn.classList.remove('hide');
   }
 }
@@ -595,6 +603,19 @@ function renderFieldWorkResults() {
   }
   resultsBlock.innerHTML = parts.join('<br/>');
   resultsBlock.classList.remove('hide');
+}
+
+function handleFwFlightMatchChoice(matched) {
+  fwFlightMatch = matched;
+  updateFwFlightMatchButtons();
+}
+
+function updateFwFlightMatchButtons() {
+  const yesBtn = document.getElementById('fw-flight-match-yes-btn');
+  const noBtn = document.getElementById('fw-flight-match-no-btn');
+  if (!yesBtn || !noBtn) return;
+  yesBtn.classList.toggle('fw-flight-match-selected', fwFlightMatch === true);
+  noBtn.classList.toggle('fw-flight-match-selected', fwFlightMatch === false);
 }
 
 // Samples GPS position repeatedly for a few seconds and averages the
@@ -661,6 +682,9 @@ function handleFieldWorkMark() {
 
       fwArrowMarker = L.marker([fwDisc1.lat, fwDisc1.lng], { icon: makeDirectionArrowIcon(fwCurrentBearing) }).addTo(fieldWorkMap);
 
+      fwFlightMatch = true;
+      updateFwFlightMatchButtons();
+
       fwCurrentStep = 'review';
       updateFieldWorkMapUI();
       renderFieldWorkResults();
@@ -695,16 +719,25 @@ function handleFieldWorkDistanceOverrideInput(e) {
 function handleFieldWorkSave() {
   const teeToA = haversineFeet(fieldWorkCurrentField.tee.lat, fieldWorkCurrentField.tee.lng, fwDisc1.lat, fwDisc1.lng);
   const teeToB = haversineFeet(fieldWorkCurrentField.tee.lat, fieldWorkCurrentField.tee.lng, fwDisc2.lat, fwDisc2.lng);
+  // Bearing from the tee to disc A, stored alongside the tee's own
+  // facing direction — lets Left/Right Lateral Deviation be computed
+  // later (bearingFromTee minus tee.rotation) without needing to ask
+  // the user anything extra at throw time.
+  const bearingFromTee = bearingDegrees(fieldWorkCurrentField.tee.lat, fieldWorkCurrentField.tee.lng, fwDisc1.lat, fwDisc1.lng);
 
   fieldWorkThrows.push({
     shotType: fieldWorkShotType,
+    throwType: fieldWorkThrowType,
     discA: { discId: fwDisc1.discId, discName: fwDisc1.discName, color: fwDisc1.color, lat: fwDisc1.lat, lng: fwDisc1.lng },
     discB: { discId: fwDisc2.discId, discName: fwDisc2.discName, color: fwDisc2.color, lat: fwDisc2.lat, lng: fwDisc2.lng },
     teeToA,
     teeToB,
     aToB: fwCurrentDistance,
     bearing: fwCurrentBearing,
-    timestamp: Date.now()
+    bearingFromTee,
+    teeRotation: fieldWorkCurrentField.tee.rotation || 0,
+    timestamp: Date.now(),
+    flightMatch: fwFlightMatch
   });
 
   fwDisc1 = null;
@@ -748,6 +781,7 @@ async function handleFieldWorkFinish() {
         rotation: fieldWorkCurrentField.tee.rotation || 0
       },
       shotType: fieldWorkShotType,
+      throwType: fieldWorkThrowType,
       notes: fieldWorkNotes,
       weather: fieldWorkWeather,
       discSlots: fieldWorkActiveDiscSlots.map(d => ({ discId: d.discId, discName: d.discName, color: d.color })),
@@ -999,6 +1033,8 @@ document.addEventListener('DOMContentLoaded', function () {
   document.getElementById('fw-map-save-btn')?.addEventListener('click', handleFieldWorkSave);
   document.getElementById('fw-arrow-rotation')?.addEventListener('input', handleFieldWorkArrowRotationInput);
   document.getElementById('fw-distance-override-input')?.addEventListener('input', handleFieldWorkDistanceOverrideInput);
+  document.getElementById('fw-flight-match-yes-btn')?.addEventListener('click', () => handleFwFlightMatchChoice(true));
+  document.getElementById('fw-flight-match-no-btn')?.addEventListener('click', () => handleFwFlightMatchChoice(false));
 
   document.getElementById('fw-history-close-btn')?.addEventListener('click', () => {
     document.getElementById('field-work-history-modal').classList.remove('active');

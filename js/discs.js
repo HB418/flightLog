@@ -21,8 +21,9 @@ let discSearchResults = [];   // last search's results, so picking one from the 
 let discSelectionMode = false; // true while picking discs to remove (Remove button was pressed)
 let selectedDiscIds = new Set();
 let selectedFoundDisc = null; // the disc currently shown in the confirm-add modal
-let pendingDiscColors = [];   // colors picked for the disc currently being added
+let pendingDiscColors = [];   // colors picked for the disc currently being added — stays compact (no gaps), up to 10
 let pendingDiscColorsSnapshot = []; // colors before the color modal was opened, for Cancel
+let selectedColorSlots = new Set(); // indices into pendingDiscColors currently selected (plus possibly one empty slot just past the end)
 let discListSearchQuery = ''; // live text typed into the disc list's search bar
 
 function openAddDiscSearchModal() {
@@ -142,37 +143,143 @@ async function addFoundDiscToCollection() {
 
 function openDiscColorModal() {
   pendingDiscColorsSnapshot = pendingDiscColors.slice();
+  selectedColorSlots = new Set();
   document.getElementById('add-disc-color-status').textContent = '';
-  document.getElementById('add-disc-color-input').value = '#ff0000';
+  // Default to a bright, fully-saturated red rather than black — value
+  // defaulting to 0 (black) was the actual source of the confusion:
+  // every slider had to be cranked UP just to see any color at all.
+  // Starting bright and letting the user crank DOWN toward black is
+  // the intuitive direction.
+  document.getElementById('disc-color-hue').value = 0;
+  document.getElementById('disc-color-sat').value = 100;
+  document.getElementById('disc-color-val').value = 100;
+  updateDiscColorPreview();
   renderDiscColorSwatches();
   document.getElementById('add-disc-color-modal').classList.add('active');
 }
 
+// Standard HSV->RGB conversion, h in [0,360), s/v in [0,100].
+function hsvToHex(h, s, v) {
+  s = s / 100; v = v / 100;
+  const c = v * s;
+  const x = c * (1 - Math.abs((h / 60) % 2 - 1));
+  const m = v - c;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; b = 0; }
+  else if (h < 120) { r = x; g = c; b = 0; }
+  else if (h < 180) { r = 0; g = c; b = x; }
+  else if (h < 240) { r = 0; g = x; b = c; }
+  else if (h < 300) { r = x; g = 0; b = c; }
+  else { r = c; g = 0; b = x; }
+  const toHex = (n) => Math.round((n + m) * 255).toString(16).padStart(2, '0');
+  return '#' + toHex(r) + toHex(g) + toHex(b);
+}
+
+function getCurrentDiscColorHex() {
+  const h = Number(document.getElementById('disc-color-hue').value);
+  const s = Number(document.getElementById('disc-color-sat').value);
+  const v = Number(document.getElementById('disc-color-val').value);
+  return hsvToHex(h, s, v);
+}
+
+function updateDiscColorPreview() {
+  document.getElementById('disc-color-preview').style.background = getCurrentDiscColorHex();
+  updateDiscColorSatTrack();
+}
+
+// The Saturation track's gradient depends on the current Hue and
+// Value — left end (0% saturation) is a gray at that same value,
+// right end (100% saturation) is the fully saturated current hue.
+// Needs recomputing whenever Hue or Value change, not just Saturation
+// itself.
+function updateDiscColorSatTrack() {
+  const h = Number(document.getElementById('disc-color-hue').value);
+  const v = Number(document.getElementById('disc-color-val').value);
+  const low = hsvToHex(h, 0, v);
+  const high = hsvToHex(h, 100, v);
+  document.getElementById('disc-color-sat').style.background = 'linear-gradient(to right, ' + low + ', ' + high + ')';
+}
+
+// Renders all 10 spots as squares — filled ones show that color, the
+// first empty one (if any) shows a dashed placeholder, and the rest
+// beyond that stay blank/disabled since they can't be reached out of
+// order. Tapping a spot toggles its selection; Add/Remove act on
+// whatever's currently selected.
 function renderDiscColorSwatches() {
   const wrap = document.getElementById('add-disc-color-swatches');
   wrap.innerHTML = '';
-  pendingDiscColors.forEach((c, idx) => {
+  for (let i = 0; i < 10; i++) {
+    const hasColor = i < pendingDiscColors.length;
+    const isNextEmpty = i === pendingDiscColors.length;
     const swatch = document.createElement('div');
-    swatch.title = 'Tap to remove';
-    swatch.style.cssText = 'width:32px;height:32px;border-radius:50%;background:' + c + ';border:2px solid #333;cursor:pointer;';
-    swatch.addEventListener('click', () => {
-      pendingDiscColors.splice(idx, 1);
-      renderDiscColorSwatches();
-    });
+    const selected = selectedColorSlots.has(i);
+    let classes = ['disc-swatch'];
+    let bg = '';
+    if (hasColor) {
+      bg = pendingDiscColors[i];
+      classes.push('disc-swatch-bordered');
+    } else if (isNextEmpty) {
+      classes.push('disc-swatch-dashed');
+    } else {
+      classes.push('disc-swatch-disabled');
+    }
+    if (selected && (hasColor || isNextEmpty)) classes.push('disc-swatch-selected');
+    swatch.className = classes.join(' ');
+    if (bg) swatch.style.background = bg;
+    if (hasColor || isNextEmpty) {
+      swatch.addEventListener('click', () => {
+        if (selectedColorSlots.has(i)) selectedColorSlots.delete(i);
+        else selectedColorSlots.add(i);
+        renderDiscColorSwatches();
+      });
+    }
     wrap.appendChild(swatch);
-  });
+  }
 }
 
 function addDiscColor() {
   const statusEl = document.getElementById('add-disc-color-status');
-  if (pendingDiscColors.length >= 10) {
-    statusEl.textContent = 'You can add up to 10 colors.';
+  const hex = getCurrentDiscColorHex();
+
+  // Nothing selected: just fill the next open spot (the common case —
+  // no need to force a selection every single time).
+  if (selectedColorSlots.size === 0) {
+    if (pendingDiscColors.length >= 10) {
+      statusEl.textContent = 'All 10 spots are full — select one to replace it.';
+      return;
+    }
+    pendingDiscColors.push(hex);
+    statusEl.textContent = '';
+    renderDiscColorSwatches();
     return;
   }
-  const val = document.getElementById('add-disc-color-input').value;
-  pendingDiscColors.push(val);
+
+  // Selected spots: fill/replace each one. Only the immediate next
+  // empty spot can actually extend the list — anything selected
+  // beyond that is unreachable and gets skipped.
+  Array.from(selectedColorSlots).sort((a, b) => a - b).forEach(i => {
+    if (i < pendingDiscColors.length) pendingDiscColors[i] = hex;
+    else if (i === pendingDiscColors.length) pendingDiscColors.push(hex);
+  });
+  selectedColorSlots = new Set();
   statusEl.textContent = '';
   renderDiscColorSwatches();
+}
+
+function handleRemoveDiscColor() {
+  const statusEl = document.getElementById('add-disc-color-status');
+  const toRemove = Array.from(selectedColorSlots).filter(i => i < pendingDiscColors.length);
+  if (toRemove.length === 0) {
+    statusEl.textContent = 'Select a color to remove first.';
+    return;
+  }
+  const label = toRemove.length === 1 ? 'this color' : (toRemove.length + ' colors');
+  showConfirmModal('Remove ' + label + '?', () => {
+    toRemove.sort((a, b) => b - a).forEach(i => pendingDiscColors.splice(i, 1));
+    selectedColorSlots = new Set();
+    statusEl.textContent = '';
+    renderDiscColorSwatches();
+  });
 }
 
 function openManualDiscForm() {
@@ -224,6 +331,10 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('add-disc-confirm-color-btn')?.addEventListener('click', openDiscColorModal);
   document.getElementById('add-disc-color-add-btn')?.addEventListener('click', addDiscColor);
+  document.getElementById('add-disc-color-remove-btn')?.addEventListener('click', handleRemoveDiscColor);
+  ['disc-color-hue', 'disc-color-sat', 'disc-color-val'].forEach(id => {
+    document.getElementById(id)?.addEventListener('input', updateDiscColorPreview);
+  });
   document.getElementById('add-disc-color-save-btn')?.addEventListener('click', () => {
     document.getElementById('add-disc-color-modal').classList.remove('active');
   });

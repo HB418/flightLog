@@ -454,14 +454,21 @@ button, .btn, .paper-btn, select, input {
   min-height: 2.2rem;
   font-size: 0.9rem;
   border: 2px solid var(--teal);
+  box-shadow: 3px 3px 0 var(--teal);
 }
-body.dark-mode button,
-body.dark-mode .btn,
-body.dark-mode .paper-btn,
 body.dark-mode select,
 body.dark-mode input {
   border-color: var(--orange);
-  box-shadow: none;
+  box-shadow: 3px 3px 0 var(--orange);
+  outline: none;
+  background-color: #3F3F3F;
+  color: #E0E0E0;
+}
+body.dark-mode button,
+body.dark-mode .btn,
+body.dark-mode .paper-btn {
+  border-color: var(--orange);
+  box-shadow: 3px 3px 0 var(--orange);
   outline: none;
   background-color: #3F3F3F;
   color: #E0E0E0;
@@ -1148,6 +1155,134 @@ body.dark-mode .hole-record-box {
 .map-popup-overlay-bar.bottom {
   bottom: 0;
 }
+/* Field Work's "Flew as intended?" Yes/No toggle on the review screen */
+.fw-flight-match-selected {
+  background: var(--teal) !important;
+  color: #fff !important;
+  border-color: var(--teal) !important;
+}
+/* Disc color picker's Hue/Saturation/Value sliders — double-thick,
+   squared-off tracks with real gradient backgrounds instead of the
+   browser/OS default pill styling. The Hue and Value tracks are
+   static gradients set inline in the HTML; Saturation's gradient
+   depends on the current Hue+Value and is updated in JS. Needs both
+   -webkit and -moz resets since each browser otherwise insists on
+   drawing its own default track underneath/around a custom background. */
+.disc-color-slider {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 2.4rem;
+  border-radius: 0;
+  border: 2px solid var(--dark-teal);
+  box-shadow: 3px 3px 0 var(--dark-teal);
+  cursor: pointer;
+  margin: 0.3rem 0 0.8rem;
+  outline: none;
+}
+body.dark-mode .disc-color-slider {
+  border-color: var(--orange);
+  box-shadow: 3px 3px 0 var(--orange);
+}
+/* The 10 color-grid swatches — same drawn-border treatment as
+   everything else in this picker, theme-colored border/shadow rather
+   than a hardcoded gray. Selected just thickens the border/shadow. */
+.disc-swatch {
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 0.3rem;
+  box-sizing: border-box;
+}
+.disc-swatch-bordered {
+  border: 2px solid var(--dark-teal);
+  box-shadow: 2px 2px 0 var(--dark-teal);
+  cursor: pointer;
+}
+.disc-swatch-dashed {
+  border: 2px dashed var(--dark-teal);
+  box-shadow: 2px 2px 0 var(--dark-teal);
+  cursor: pointer;
+}
+.disc-swatch-selected {
+  border-width: 3px;
+  box-shadow: 3px 3px 0 var(--dark-teal);
+}
+.disc-swatch-disabled {
+  border: 2px dashed #ccc;
+  opacity: 0.4;
+}
+body.dark-mode .disc-swatch-bordered,
+body.dark-mode .disc-swatch-dashed {
+  border-color: var(--orange);
+  box-shadow: 2px 2px 0 var(--orange);
+}
+body.dark-mode .disc-swatch-selected {
+  box-shadow: 3px 3px 0 var(--orange);
+}
+.disc-color-slider::-webkit-slider-runnable-track {
+  height: 2.4rem;
+  border-radius: 0;
+  background: transparent;
+}
+.disc-color-slider::-moz-range-track {
+  height: 2.4rem;
+  border-radius: 0;
+  background: transparent;
+}
+.disc-color-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 1.1rem;
+  height: 2.8rem;
+  background: #fff;
+  border: 2px solid #222;
+  border-radius: 0.15rem;
+  margin-top: -0.2rem;
+  cursor: pointer;
+}
+.disc-color-slider::-moz-range-thumb {
+  width: 1.1rem;
+  height: 2.8rem;
+  background: #fff;
+  border: 2px solid #222;
+  border-radius: 0.15rem;
+  cursor: pointer;
+}
+/* Color preview box + Add button — same pill shape, same size, so
+   they read as a matched pair rather than two differently-shaped
+   controls sitting next to each other. Rectangular (not pill) with a
+   solid offset shadow for that hand-drawn PaperCSS look — the modal's
+   own .paper-btn override strips PaperCSS's native box-shadow, so it
+   has to be put back explicitly here rather than just inheriting it. */
+.disc-color-rect {
+  width: 6rem;
+  height: 3rem;
+  border-radius: 0.2rem;
+  box-sizing: border-box;
+  min-height: 0;
+  margin: 0;
+  border: 2px solid var(--dark-teal);
+  box-shadow: 3px 3px 0 var(--dark-teal);
+}
+body.dark-mode .disc-color-rect {
+  border-color: var(--orange);
+  box-shadow: 3px 3px 0 var(--orange);
+}
+/* Set Colors / Close / Add / Remove — inverted from the modal's usual
+   solid-teal buttons: white/dark fill with a colored border and text
+   instead, border color still following light/dark mode. */
+#add-disc-color-modal .disc-color-reversed-btn {
+  background: #fff;
+  color: var(--dark-teal);
+  border: 2px solid var(--dark-teal);
+  box-shadow: 3px 3px 0 var(--dark-teal);
+}
+body.dark-mode #add-disc-color-modal .disc-color-reversed-btn {
+  background: #2C2C2C;
+  color: var(--orange);
+  border: 2px solid var(--orange);
+  box-shadow: 3px 3px 0 var(--orange);
+}
 /* As You Play's bottom overlay controls — a consistent field/checkbox
    look instead of raw unstyled browser inputs, matching the same
    white-pill treatment used for the disc-picker select elsewhere. */
@@ -1423,8 +1558,8 @@ body.dark-mode .custom-modal-content .fw-color-swatch.selected {
 .custom-modal-content button {
   background: var(--dark-teal);
   color: #fff;
-  border: none;
-  box-shadow: none;
+  border: 2px solid #222;
+  box-shadow: 3px 3px 0 #222;
 }
 
 body.dark-mode .custom-modal-content {
@@ -1440,8 +1575,17 @@ body.dark-mode .custom-modal-content .paper-btn,
 body.dark-mode .custom-modal-content button {
   background: var(--orange);
   color: #fff;
-  border: none;
-  box-shadow: none;
+  border: 2px solid #222;
+  box-shadow: 3px 3px 0 #222;
+}
+/* Hamburger menu specifically: full-width, tightly-stacked buttons —
+   the offset shadow this app now uses everywhere else visually
+   collides with the button directly below it here, so this one stays
+   flat instead. */
+#hamburger-menu-modal .paper-btn,
+#hamburger-menu-modal button {
+  box-shadow: none !important;
+  border: none !important;
 }
 
 /* Welcome Modal */
@@ -1643,6 +1787,12 @@ body.dark-mode #bottom-menu {
 }
 #hamburger-menu-btn {
   justify-self: start;
+  box-shadow: none;
+  border: 1px solid var(--mustard);
+  border-radius: 0.4rem;
+}
+body.dark-mode #hamburger-menu-btn {
+  border-color: var(--orange);
 }
 #bottom-menu .toggle-switch {
   justify-self: end;

@@ -1088,6 +1088,7 @@ async function renderRoundsStatsTab() {
   const db = await openDiscTallyDB();
   const rounds = await getAllRounds(db);
   const courses = await getAllCourses(db);
+  const throwMarks = await getAllThrowMarks(db);
   const coursesById = {};
   courses.forEach(c => { coursesById[c.id] = c; });
   const userName = localStorage.getItem('userName') || '';
@@ -1118,6 +1119,40 @@ async function renderRoundsStatsTab() {
     '<div class="stats-round-row"><span>Rounds Played</span><span>' + overallDiffs.length + '</span></div>' +
     '<div class="stats-round-row"><span>Average (to par)</span><span>' + formatDiff(overallAvg.toFixed(1)) + '</span></div>' +
     '</div>';
+
+  // Score breakdown (Ace/Albatross/Eagle/Birdie/Par/Bogey/Double Bogey/
+  // Others) across every recorded round — reuses the exact same
+  // classification the scorecard's colored shapes use, so the counts
+  // here always agree with what's shown during play.
+  const breakdown = computeScoreBreakdown(rounds, userName);
+  html += '<div class="stats-overall-block"><h5>Score Breakdown</h5>' +
+    '<div class="stats-round-row"><span>Ace (Hole in One)</span><span>' + breakdown.ace + '</span></div>' +
+    '<div class="stats-round-row"><span>Albatross or better</span><span>' + breakdown.albatross + '</span></div>' +
+    '<div class="stats-round-row"><span>Eagle</span><span>' + breakdown.eagle + '</span></div>' +
+    '<div class="stats-round-row"><span>Birdie</span><span>' + breakdown.birdie + '</span></div>' +
+    '<div class="stats-round-row"><span>Par</span><span>' + breakdown.par + '</span></div>' +
+    '<div class="stats-round-row"><span>Bogey</span><span>' + breakdown.bogey + '</span></div>' +
+    '<div class="stats-round-row"><span>Double Bogey</span><span>' + breakdown.doubleBogey + '</span></div>' +
+    '<div class="stats-round-row"><span>Others (Triple+)</span><span>' + breakdown.others + '</span></div>' +
+    '</div>';
+
+  // Shot tracking — only shows up once at least one round has been
+  // played in Advanced mode, since that's the only source of this data.
+  const throwStats = computeThrowStats(throwMarks, rounds);
+  if (throwStats) {
+    html += '<div class="stats-overall-block"><h5>Shot Tracking (Advanced Mode)</h5>' +
+      '<div class="stats-round-row"><span>Throws Marked</span><span>' + throwStats.totalThrows + '</span></div>' +
+      '<div class="stats-round-row"><span>Fairway Hit %</span><span>' + throwStats.fairwayPct + '%</span></div>' +
+      '<div class="stats-round-row"><span>OB</span><span>' + throwStats.lieCounts.ob + '</span></div>' +
+      '<div class="stats-round-row"><span>Water</span><span>' + throwStats.lieCounts.water + '</span></div>' +
+      '<div class="stats-round-row"><span>Brush</span><span>' + throwStats.lieCounts.brush + '</span></div>' +
+      '<div class="stats-round-row"><span>Circle in Regulation</span><span>' +
+        (throwStats.cirPct != null ? throwStats.cirPct + '% (' + throwStats.cirEligibleHoles + ' holes)' : '\u2014') + '</span></div>' +
+      '<div class="stats-round-row"><span>Parked (3m)</span><span>' + throwStats.parkedCount + ' (' + throwStats.parkedPct + '%)</span></div>' +
+      '<div class="stats-round-row"><span>C1 Landings</span><span>' + throwStats.c1Count + '</span></div>' +
+      '<div class="stats-round-row"><span>C2 Landings</span><span>' + throwStats.c2Count + '</span></div>' +
+      '</div>';
+  }
 
   // Course picker
   const courseNames = {};
@@ -1159,6 +1194,93 @@ function formatDiff(diff) {
   const n = Number(diff);
   if (n === 0) return 'Even';
   return n > 0 ? ('+' + n) : String(n);
+}
+
+// Tallies every scored hole (for the signed-in user, across every
+// recorded round) into Ace/Albatross/Eagle/Birdie/Par/Bogey/Double
+// Bogey/Others — the exact same classification the scorecard's colored
+// shapes use (classifyScoreShape), so these counts always agree with
+// what's shown during play.
+function computeScoreBreakdown(rounds, userName) {
+  const counts = { ace: 0, albatross: 0, eagle: 0, birdie: 0, par: 0, bogey: 0, doubleBogey: 0, others: 0 };
+  rounds.forEach(r => {
+    const entry = getUserEntry(r, userName);
+    if (!entry) return;
+    const holesByNumber = {};
+    (r.holes || []).forEach(h => { holesByNumber[h.number] = h; });
+    (entry.scores || []).forEach(s => {
+      const hole = holesByNumber[s.hole];
+      const par = hole ? Number(hole.par) : null;
+      if (par == null || !Number.isFinite(par)) return;
+      if (s.strokes === 1) { counts.ace++; return; }
+      const diff = s.strokes - par;
+      if (diff <= -3) counts.albatross++;
+      else if (diff === -2) counts.eagle++;
+      else if (diff === -1) counts.birdie++;
+      else if (diff === 0) counts.par++;
+      else if (diff === 1) counts.bogey++;
+      else if (diff === 2) counts.doubleBogey++;
+      else counts.others++;
+    });
+  });
+  return counts;
+}
+
+// Only meaningful for holes played in Advanced mode (throwMarks only
+// exist when Mark Throw was actually used). Fairway/OB/Water/Brush
+// hit rates come straight from the lie tagged at mark time. Circle in
+// Regulation is computed properly (not just "landed in C1 ever") —
+// for each hole, it checks whether any throw among the first
+// (par - 1) throws reached C1 or Parked, i.e. left a genuine
+// regulation putt for par, cross-referencing each throw's round to
+// find that hole's actual par.
+function computeThrowStats(throwMarks, rounds) {
+  const relevant = (throwMarks || []).filter(t => t.mode === 'round' || t.mode === 'ayp');
+  if (relevant.length === 0) return null;
+
+  const lieCounts = { fairway: 0, ob: 0, water: 0, brush: 0 };
+  let parkedCount = 0, c1Count = 0, c2Count = 0;
+  relevant.forEach(t => {
+    if (t.lie && Object.prototype.hasOwnProperty.call(lieCounts, t.lie)) lieCounts[t.lie]++;
+    if (t.zone === 'parked') parkedCount++;
+    else if (t.zone === 'c1') c1Count++;
+    else if (t.zone === 'c2') c2Count++;
+  });
+
+  const roundsById = {};
+  (rounds || []).forEach(r => { roundsById[r.id] = r; });
+  const byHole = {};
+  relevant.forEach(t => {
+    if (t.roundId == null || t.holeNumber == null) return;
+    const key = t.roundId + ':' + t.holeNumber;
+    if (!byHole[key]) byHole[key] = [];
+    byHole[key].push(t);
+  });
+  let cirHoles = 0, cirEligibleHoles = 0;
+  Object.keys(byHole).forEach(key => {
+    const throwsForHole = byHole[key].slice().sort((a, b) => a.throwNumber - b.throwNumber);
+    const roundId = Number(key.split(':')[0]);
+    const holeNumber = Number(key.split(':')[1]);
+    const round = roundsById[roundId];
+    const hole = round && (round.holes || []).find(h => h.number === holeNumber);
+    if (!hole || !hole.par) return;
+    cirEligibleHoles++;
+    const cushionThrows = throwsForHole.slice(0, Math.max(hole.par - 1, 1));
+    if (cushionThrows.some(t => t.zone === 'c1' || t.zone === 'parked')) cirHoles++;
+  });
+
+  const totalThrows = relevant.length;
+  return {
+    totalThrows,
+    lieCounts,
+    fairwayPct: Math.round((lieCounts.fairway / totalThrows) * 100),
+    parkedCount,
+    parkedPct: Math.round((parkedCount / totalThrows) * 100),
+    c1Count,
+    c2Count,
+    cirPct: cirEligibleHoles ? Math.round((cirHoles / cirEligibleHoles) * 100) : null,
+    cirEligibleHoles
+  };
 }
 
 function getUserEntry(round, userName) {
