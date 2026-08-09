@@ -22,10 +22,18 @@
                   rounds: [{spotId, spotNumber, isPermanent, lat, lng,
                   distanceFt, attempts, makes}] } — one Finish Practice
                   session's worth of putting results
+     - throwMarks: { id, roundId, courseId, courseName, mode, date,
+                  holeNumber, throwNumber, lat, lng, distanceFromBasketFt,
+                  lie, zone } — one marked disc-landing spot. mode is
+                  'round' or 'ayp'. roundId is filled in once the round
+                  is actually saved (throws happen mid-round, before
+                  that ID exists) — see currentRoundThrows/aypThrows.
+                  zone is 'parked'|'c1'|'c2'|null, auto-computed from
+                  distanceFromBasketFt. lie is 'fairway'|'ob'|'water'|'brush'.
 */
 
 const FLIGHTLOG_DB_NAME = 'DiscTallyDB';
-const FLIGHTLOG_DB_VERSION = 6;
+const FLIGHTLOG_DB_VERSION = 7;
 
 function openDiscTallyDB() {
   return new Promise((resolve, reject) => {
@@ -57,6 +65,10 @@ function openDiscTallyDB() {
       }
       if (!db.objectStoreNames.contains('puttingSessions')) {
         db.createObjectStore('puttingSessions', { keyPath: 'id', autoIncrement: true });
+      }
+      if (!db.objectStoreNames.contains('throwMarks')) {
+        const throwsStore = db.createObjectStore('throwMarks', { keyPath: 'id', autoIncrement: true });
+        throwsStore.createIndex('roundId', 'roundId', { unique: false });
       }
     };
     req.onsuccess = (e) => resolve(e.target.result);
@@ -324,5 +336,36 @@ function clearAllPuttingSessions(db) {
     tx.objectStore('puttingSessions').clear();
     tx.oncomplete = () => resolve();
     tx.onerror = (e) => reject(e.target.error);
+  });
+}
+
+function addThrowMark(db, mark) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('throwMarks', 'readwrite');
+    const req = tx.objectStore('throwMarks').add(mark);
+    req.onsuccess = (e) => resolve(e.target.result);
+    req.onerror = (e) => reject(e.target.error);
+  });
+}
+
+// Saves a whole batch at once (a round's/hole's worth of throws) —
+// used at Finish Round/Finish Course rather than saving each throw the
+// moment it's marked, since a round can still be canceled mid-play.
+function addThrowMarksBulk(db, marks) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('throwMarks', 'readwrite');
+    const store = tx.objectStore('throwMarks');
+    marks.forEach(m => store.add(m));
+    tx.oncomplete = () => resolve();
+    tx.onerror = (e) => reject(e.target.error);
+  });
+}
+
+function getAllThrowMarks(db) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('throwMarks', 'readonly');
+    const req = tx.objectStore('throwMarks').getAll();
+    req.onsuccess = (e) => resolve(e.target.result);
+    req.onerror = (e) => reject(e.target.error);
   });
 }

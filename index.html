@@ -10,7 +10,7 @@
   <!-- Leaflet (map) -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="css/styles.css?v=100"/>
+  <link rel="stylesheet" href="css/styles.css?v=101"/>
     <link rel="stylesheet" href="css/modal.css"/>
   <!-- Icons -->
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet"/>
@@ -64,9 +64,11 @@
     <div class="col">
       <img id="header-image" src="img/flightLogHeader.png" alt="Flight Log"/>
       <div id="header-map" class="hide"></div>
-      <div id="header-map-tee-toggles" class="hide" style="display:flex;gap:1rem;justify-content:center;padding:0.3rem 0;font-size:0.85rem;">
+      <div id="header-map-tee-toggles" class="hide" style="display:flex;gap:1rem;justify-content:center;padding:0.3rem 0;font-size:0.85rem;flex-wrap:wrap;">
         <label style="display:inline-flex;align-items:center;gap:0.3rem;margin:0;"><input type="checkbox" id="header-map-main-tees-toggle" checked/> Main Tees</label>
         <label style="display:inline-flex;align-items:center;gap:0.3rem;margin:0;"><input type="checkbox" id="header-map-second-tees-toggle" checked/> 2nd Tees</label>
+        <label style="display:inline-flex;align-items:center;gap:0.3rem;margin:0;"><input type="checkbox" id="header-map-c1c2-toggle" checked/> C1/C2</label>
+        <label style="display:inline-flex;align-items:center;gap:0.3rem;margin:0;"><input type="checkbox" id="header-map-parked-toggle" checked/> Parked (3m)</label>
       </div>
     </div>
   </header>
@@ -78,6 +80,31 @@
     <div class="custom-modal-content">
       <p id="generic-modal-message"></p>
       <button id="generic-modal-ok" class="paper-btn">OK</button>
+    </div>
+  </div>
+
+  <!-- Marked throw: lie classification, shared by regular rounds and As You Play -->
+  <div id="throw-lie-modal" class="custom-modal">
+    <div class="custom-modal-content" style="max-width:360px;text-align:center;">
+      <h4>Where did it land?</h4>
+      <div style="display:flex;flex-wrap:wrap;gap:0.5rem;justify-content:center;margin-top:0.5rem;">
+        <button type="button" class="paper-btn" data-lie="fairway">Fairway</button>
+        <button type="button" class="paper-btn" data-lie="ob">OB</button>
+        <button type="button" class="paper-btn" data-lie="water">Water</button>
+        <button type="button" class="paper-btn" data-lie="brush">Brush</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Round mode: Advanced (mark every shot) vs Standard (score only) — shared by regular rounds and As You Play -->
+  <div id="round-mode-choice-modal" class="custom-modal">
+    <div class="custom-modal-content" style="max-width:420px;text-align:center;">
+      <h4>Round Mode</h4>
+      <p>Advanced mode lets you mark where each shot lands (C1/C2/Parked, lie, and more). Standard mode is just regular score entry.</p>
+      <div style="display:flex;gap:0.6rem;justify-content:center;margin-top:1rem;flex-wrap:wrap;">
+        <button id="round-mode-advanced-btn" type="button" class="paper-btn">Advanced</button>
+        <button id="round-mode-standard-btn" type="button" class="paper-btn">Standard</button>
+      </div>
     </div>
   </div>
 
@@ -446,8 +473,18 @@
       <div class="map-popup-overlay-bar top" style="display:flex;gap:1rem;justify-content:center;">
         <label style="display:inline-flex;align-items:center;gap:0.3rem;margin:0;color:#fff;font-size:0.85rem;"><input type="checkbox" id="map-zoom-main-tees-toggle" checked/> Main Tees</label>
         <label style="display:inline-flex;align-items:center;gap:0.3rem;margin:0;color:#fff;font-size:0.85rem;"><input type="checkbox" id="map-zoom-second-tees-toggle" checked/> 2nd Tees</label>
+        <label style="display:inline-flex;align-items:center;gap:0.3rem;margin:0;color:#fff;font-size:0.85rem;"><input type="checkbox" id="map-zoom-c1c2-toggle" checked/> C1/C2</label>
+        <label style="display:inline-flex;align-items:center;gap:0.3rem;margin:0;color:#fff;font-size:0.85rem;"><input type="checkbox" id="map-zoom-parked-toggle" checked/> Parked (3m)</label>
+      </div>
+      <div id="mark-throw-bar" class="map-popup-overlay-bar bottom hide">
+        <p id="mark-throw-status" style="font-size:0.85rem;text-align:center;margin:0 0 0.4rem;color:#FFD400;font-weight:bold;"></p>
+        <div style="text-align:center;">
+          <button id="mark-throw-confirm-btn" type="button" class="paper-btn hide">Confirm</button>
+          <button id="mark-throw-cancel-btn" type="button" class="paper-btn hide">Cancel</button>
+        </div>
       </div>
       <button id="close-map-zoom-btn" class="paper-btn map-popup-btn map-popup-btn-left">Close</button>
+      <button id="mark-throw-btn" type="button" class="paper-btn map-popup-btn map-popup-btn-right">Mark Throw</button>
     </div>
   </div>
 
@@ -669,6 +706,8 @@
       <span id="ayp-hole-label" style="flex:1;text-align:center;font-weight:bold;font-size:0.9rem;">As You Play</span>
       <button id="ayp-finish-btn" type="button" class="paper-btn" style="flex:0 0 auto;min-height:0;padding:0.35rem 0.7rem;font-size:0.8rem;">Finish</button>
     </div>
+    <label style="display:flex;align-items:center;justify-content:center;gap:0.3rem;margin:0.3rem 0 0;color:#fff;font-size:0.75rem;"><input type="checkbox" id="ayp-c1c2-toggle" checked/> C1/C2</label>
+    <label style="display:flex;align-items:center;justify-content:center;gap:0.3rem;margin:0.15rem 0 0;color:#fff;font-size:0.75rem;"><input type="checkbox" id="ayp-parked-toggle" checked/> Parked (3m)</label>
   </div>
 
   <div id="ayp-controls" class="map-popup-overlay-bar bottom">
@@ -699,6 +738,14 @@
         <button id="ayp-mark-tee-btn" type="button" class="paper-btn ayp-btn-sm">Mark Tee</button>
         <button id="ayp-mark-basket-btn" type="button" class="paper-btn ayp-btn-sm hide">Mark Basket</button>
       </span>
+      <span class="ayp-field ayp-field-sm">
+        <span style="visibility:hidden;">&nbsp;</span>
+        <button id="ayp-mark-throw-btn" type="button" class="paper-btn ayp-btn-sm hide">Mark Throw</button>
+      </span>
+    </div>
+    <div id="ayp-mark-throw-row" class="hide" style="margin-top:0.4rem;text-align:center;">
+      <button id="ayp-mark-throw-confirm-btn" type="button" class="paper-btn ayp-btn-sm hide">Confirm</button>
+      <button id="ayp-mark-throw-cancel-btn" type="button" class="paper-btn ayp-btn-sm hide">Cancel</button>
     </div>
     <div id="ayp-tee-rotation-row" class="hide" style="margin-top:0.3rem;">
       <label for="ayp-tee-rotation" class="ayp-instructions" style="display:block;font-size:0.7rem;margin:0;">Tee facing direction</label>
@@ -717,6 +764,18 @@
     <div id="ayp-score-inputs"></div>
     <p id="ayp-score-modal-status" style="font-size:0.8rem;color:#c00;min-height:1.1rem;margin-top:0.5rem;"></p>
     <button id="ayp-submit-score-btn" class="paper-btn" style="margin-top:0.25rem;">Submit</button>
+    <div style="margin-top:0.75rem;">
+      <button id="ayp-edit-scorecard-btn" type="button" class="paper-btn" style="font-size:0.8rem;min-height:0;padding:0.35rem 0.7rem;">Edit Scorecard</button>
+    </div>
+  </div>
+</div>
+
+<!-- As You Play: editable scorecard, opened from the score-entry popup -->
+<div id="ayp-edit-scorecard-modal" class="custom-modal">
+  <div class="custom-modal-content" style="max-width:640px;width:96vw;">
+    <h4>Edit Scorecard</h4>
+    <div id="ayp-edit-scorecard-content"></div>
+    <button id="ayp-edit-scorecard-done-btn" class="paper-btn" style="margin-top:0.75rem;">Done</button>
   </div>
 </div>
 
@@ -905,19 +964,20 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="js/modals.js?v=2"></script>
   <script src="js/darkmode.js"></script>
-  <script src="js/db.js?v=7"></script>
+  <script src="js/db.js?v=8"></script>
   <script src="js/stock-courses.js?v=10"></script>
   <script src="js/ratings.js?v=1"></script>
   <script src="js/map-icons.js?v=24"></script>
   <script src="js/weather.js?v=4"></script>
-  <script src="js/course-wizard.js?v=22"></script>
+  <script src="js/throw-tracking.js?v=2"></script>
+  <script src="js/course-wizard.js?v=28"></script>
   <script src="js/field-work.js?v=17"></script>
   <script src="js/admin-panel.js?v=25"></script>
-  <script src="js/round.js?v=16"></script>
+  <script src="js/round.js?v=22"></script>
   <script src="js/putt-practice.js?v=9"></script>
   <script src="js/discs.js?v=16"></script>
   <script src="js/og-mode.js?v=7"></script>
-  <script src="js/main.js?v=131"></script>
+  <script src="js/main.js?v=137"></script>
   <script src="js/namePrompt.js?v=11"></script>
 
 

@@ -6,6 +6,12 @@ let currentRound = null;      // { courseId, courseName, holes, players: [{name,
 let headerMap = null;
 let headerMapLines = [];      // [{holeNumber, polyline}] — so the current hole's line can be colored red
 let mapZoomMapLines = [];
+let headerMapCircles = [];    // [{holeNumber, circle}] — C1/C2/Parked rings around every hole's basket
+let mapZoomMapCircles = [];
+let c1c2Visible = true;       // shared toggle for all three ring types (C1, C2, Parked) at once
+let currentRoundThrows = [];  // buffered marked throws — bulk-saved to DB only once the round finishes
+let markThrowPendingMarker = null;
+let markThrowPendingLatLng = null;
 let mapZoomMap = null;
 let headerMapLocationTracker = null;
 let mapZoomMapLocationTracker = null;
@@ -41,10 +47,11 @@ function clearInProgressRound() {
   localStorage.removeItem('inProgressRound');
 }
 
-function startRound(course) {
+function startRound(course, advancedMode) {
   const playerName = localStorage.getItem('userName') || 'Player 1';
   const holes = course.holes || [];
   const hasCourseMap = holes.some(h => h.tee || h.basket);
+  currentRoundThrows = [];
 
   currentRound = {
     courseId: course.id,
@@ -53,6 +60,7 @@ function startRound(course) {
     courseLat: course.lat != null ? course.lat : null,
     courseLng: course.lng != null ? course.lng : null,
     hasCourseMap: hasCourseMap,
+    advancedMode: !!advancedMode,
     weather: null,
     players: [
       { name: playerName, scores: {} }
@@ -200,7 +208,7 @@ function followMapToCurrentHole() {
   const point = getHoleCenter(hole);
   if (!point) return;
   headerMap.setView([point.lat, point.lng], 18);
-  updateCurrentHoleStyling(headerMap, headerMapIcons, headerMapLines, hole.number);
+  updateCurrentHoleStyling(headerMap, headerMapIcons, headerMapLines, hole.number, headerMapCircles);
 }
 
 // Generates a smooth Catmull-Rom spline through a series of [lat,lng]
@@ -230,7 +238,7 @@ function catmullRomSplinePoints(points, segmentsPerSpan) {
   return result;
 }
 
-function renderCourseOverlay(map, holes, registry, lineRegistry) {
+function renderCourseOverlay(map, holes, registry, lineRegistry, circleRegistry) {
   const bounds = [];
   const scale = scaleForZoom(map);
   holes.forEach(h => {
@@ -246,6 +254,22 @@ function renderCourseOverlay(map, holes, registry, lineRegistry) {
       if (registry) registry.push({ marker: m, kind: 'basket', holeNumber: h.number, isCurrent: false });
       updateMarkerHoleLabel(m, [h.number], { draggable: false, baseOffset: h.basket.labelOffset });
       bounds.push([h.basket.lat, h.basket.lng]);
+
+      // Circle 1 (10m, magenta), Circle 2 (20m, blue) — same colors as
+      // the Putt Practice rings — plus a 3m "Parked" circle (mustard).
+      // Created for every hole, but only the CURRENT hole's actually
+      // show at any given time (see applyCircleVisibility) — visibility
+      // is filtered per-hole there, not skipped at creation, since the
+      // current hole changes without a full re-render.
+      if (circleRegistry) {
+        const basketLatLng = [h.basket.lat, h.basket.lng];
+        const c1 = L.circle(basketLatLng, { radius: 10, color: '#FF2D95', weight: 2, opacity: 0.85, fill: false }).addTo(map);
+        const c2 = L.circle(basketLatLng, { radius: 20, color: '#0080FF', weight: 2, opacity: 0.85, fill: false }).addTo(map);
+        const parked = L.circle(basketLatLng, { radius: 3, color: '#FFD400', weight: 2, opacity: 0.85, fill: false }).addTo(map);
+        circleRegistry.push({ holeNumber: h.number, circle: c1, type: 'c1' });
+        circleRegistry.push({ holeNumber: h.number, circle: c2, type: 'c2' });
+        circleRegistry.push({ holeNumber: h.number, circle: parked, type: 'parked' });
+      }
     }
     if (h.secondTee) {
       const m = L.marker([h.secondTee.lat, h.secondTee.lng], { icon: makeSecondTeeDivIcon(h.secondTee.rotation || 0, scale, false) }).addTo(map);
@@ -288,6 +312,55 @@ function renderCourseOverlay(map, holes, registry, lineRegistry) {
     }
   });
   return bounds;
+}
+
+/* ---------- C1/C2/Parked ring visibility (both header + zoom maps) ---------- */
+
+let parkedVisible = true; // Parked (3m) toggles separately from C1/C2
+
+// L.circle doesn't have a marker-style getElement() the way L.Marker
+// does — it renders into the map's shared SVG/Canvas overlay pane, so
+// visibility goes through Leaflet's own setStyle (opacity 0) rather
+// than touching a DOM element directly like setMarkerVisibility does.
+// Only the CURRENT hole's circles ever show — every hole's circles get
+// created up front (see renderCourseOverlay), but this filters them
+// down to just currentHoleNumber each time it's called, same idea as
+// updateCurrentHoleStyling does for the tee/basket icon colors.
+function applyCircleVisibility(circleRegistry, currentHoleNumber) {
+  if (!circleRegistry) return;
+  circleRegistry.forEach(entry => {
+    const isCurrentHole = (entry.holeNumber === currentHoleNumber);
+    const typeVisible = (entry.type === 'parked') ? parkedVisible : c1c2Visible;
+    entry.circle.setStyle({ opacity: (isCurrentHole && typeVisible) ? 0.85 : 0 });
+  });
+}
+
+function applyCircleVisibilityToAllMaps() {
+  const currentHole = currentRound ? getCurrentHole(currentRound) : null;
+  const currentHoleNumber = currentHole ? currentHole.number : null;
+  applyCircleVisibility(headerMapCircles, currentHoleNumber);
+  applyCircleVisibility(mapZoomMapCircles, currentHoleNumber);
+  ['header-map-c1c2-toggle', 'map-zoom-c1c2-toggle', 'ayp-c1c2-toggle'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.checked = c1c2Visible;
+  });
+  ['header-map-parked-toggle', 'map-zoom-parked-toggle', 'ayp-parked-toggle'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.checked = parkedVisible;
+  });
+  // As You Play's basket circles live in course-wizard.js as plain
+  // variables, not a registry array, since only one hole's basket is
+  // ever in progress there — no per-hole filtering needed, just apply
+  // each type's own toggle state directly.
+  if (typeof aypBasketCircle1 !== 'undefined' && aypBasketCircle1) {
+    aypBasketCircle1.setStyle({ opacity: c1c2Visible ? 0.85 : 0 });
+  }
+  if (typeof aypBasketCircle2 !== 'undefined' && aypBasketCircle2) {
+    aypBasketCircle2.setStyle({ opacity: c1c2Visible ? 0.85 : 0 });
+  }
+  if (typeof aypBasketCircleParked !== 'undefined' && aypBasketCircleParked) {
+    aypBasketCircleParked.setStyle({ opacity: parkedVisible ? 0.85 : 0 });
+  }
 }
 
 /* ---------- Main/2nd tee visibility toggles (both header + zoom maps) ---------- */
@@ -343,13 +416,16 @@ function applyTeeVisibilityToAllMaps() {
     const el = document.getElementById(id);
     if (el) el.checked = secondTeesVisible;
   });
+  document.querySelectorAll('.scorecard-second-tee-row').forEach(row => {
+    row.classList.toggle('hide', !secondTeesVisible);
+  });
 }
 
 // Swaps the current hole to its "active" look (yellow tee pad, pink
 // basket, pink connecting line) and every other hole back to its default
 // look (pink tee pad, yellow basket, yellow connecting line) — both the
 // icon registry (for re-icon via setIcon) and the line registry.
-function updateCurrentHoleStyling(map, iconRegistry, lineRegistry, currentHoleNumber) {
+function updateCurrentHoleStyling(map, iconRegistry, lineRegistry, currentHoleNumber, circleRegistry) {
   const scale = scaleForZoom(map);
   iconRegistry.forEach(entry => {
     const isCurrent = entry.holeNumber === currentHoleNumber;
@@ -370,6 +446,9 @@ function updateCurrentHoleStyling(map, iconRegistry, lineRegistry, currentHoleNu
   // applied — reassert it so switching holes doesn't quietly re-show
   // a tee type the user had hidden.
   applyTeeVisibilityToRegistry(iconRegistry, lineRegistry);
+  // Circles need re-filtering too whenever the current hole changes,
+  // since only the current hole's C1/C2/Parked rings should be showing.
+  if (circleRegistry) applyCircleVisibility(circleRegistry, currentHoleNumber);
 }
 
 /* ---------- Header map ---------- */
@@ -434,10 +513,11 @@ function showHeaderMap() {
         try {
           headerMapIcons = [];
           headerMapLines = [];
-          renderCourseOverlay(headerMap, currentRound.holes, headerMapIcons, headerMapLines);
+          headerMapCircles = [];
+          renderCourseOverlay(headerMap, currentRound.holes, headerMapIcons, headerMapLines, headerMapCircles);
           applyTeeVisibilityToRegistry(headerMapIcons, headerMapLines);
           headerMap.on('zoomend', () => rescaleIconMarkers(headerMap, headerMapIcons));
-          if (currentHole) updateCurrentHoleStyling(headerMap, headerMapIcons, headerMapLines, currentHole.number);
+          if (currentHole) updateCurrentHoleStyling(headerMap, headerMapIcons, headerMapLines, currentHole.number, headerMapCircles);
         } catch (err) {
           console.error('Course overlay rendering failed:', err);
         }
@@ -479,6 +559,7 @@ function openMapZoomModal() {
   if (!headerMap || typeof L === 'undefined') return;
 
   document.getElementById('map-zoom-modal').classList.add('active');
+  document.getElementById('mark-throw-btn').classList.toggle('hide', !(currentRound && currentRound.advancedMode));
 
   const center = headerMap.getCenter();
   const zoom = headerMap.getZoom();
@@ -515,16 +596,144 @@ function openMapZoomModal() {
       try {
         mapZoomMapIcons = [];
         mapZoomMapLines = [];
-        renderCourseOverlay(mapZoomMap, currentRound.holes, mapZoomMapIcons, mapZoomMapLines);
+        mapZoomMapCircles = [];
+        renderCourseOverlay(mapZoomMap, currentRound.holes, mapZoomMapIcons, mapZoomMapLines, mapZoomMapCircles);
         applyTeeVisibilityToRegistry(mapZoomMapIcons, mapZoomMapLines);
         mapZoomMap.on('zoomend', () => rescaleIconMarkers(mapZoomMap, mapZoomMapIcons));
         const currentHole = getCurrentHole(currentRound);
-        if (currentHole) updateCurrentHoleStyling(mapZoomMap, mapZoomMapIcons, mapZoomMapLines, currentHole.number);
+        if (currentHole) updateCurrentHoleStyling(mapZoomMap, mapZoomMapIcons, mapZoomMapLines, currentHole.number, mapZoomMapCircles);
       } catch (err) {
         console.error('Enlarged map overlay rendering failed:', err);
       }
     }
   }, 50);
+}
+
+/* ---------- Mark Throw (disc-landing spot tracking) ---------- */
+
+function handleMarkThrowClick() {
+  if (!currentRound || !currentRound.hasCourseMap) {
+    showGenericModal('This course has no saved map — throws can\'t be marked without tee/basket locations.');
+    return;
+  }
+  if (!currentRound.advancedMode) return; // shouldn't be reachable — button is hidden in Standard mode
+  openMapZoomModal();
+
+  document.getElementById('mark-throw-btn').classList.add('hide');
+  document.getElementById('mark-throw-bar').classList.remove('hide');
+  document.getElementById('mark-throw-confirm-btn').classList.add('hide');
+  document.getElementById('mark-throw-cancel-btn').classList.remove('hide');
+  document.getElementById('mark-throw-status').textContent = 'Getting an accurate GPS reading\u2026';
+
+  captureAccurateGpsPosition((pos) => {
+    if (!pos) {
+      document.getElementById('mark-throw-status').textContent = 'Could not get a GPS reading. Check location permissions and try again.';
+      return;
+    }
+    markThrowPendingLatLng = pos;
+    if (markThrowPendingMarker) mapZoomMap.removeLayer(markThrowPendingMarker);
+    markThrowPendingMarker = L.marker([pos.lat, pos.lng], { icon: makeThrowMarkIcon(null), draggable: true }).addTo(mapZoomMap);
+    markThrowPendingMarker.on('drag', (ev) => {
+      const ll = ev.target.getLatLng();
+      markThrowPendingLatLng = { lat: ll.lat, lng: ll.lng };
+    });
+    mapZoomMap.setView([pos.lat, pos.lng], mapZoomMap.getZoom());
+    document.getElementById('mark-throw-status').textContent = 'Drag to correct the spot, then Confirm.';
+    document.getElementById('mark-throw-confirm-btn').classList.remove('hide');
+  });
+}
+
+function handleConfirmThrowMark() {
+  if (!markThrowPendingLatLng) return;
+  showThrowLiePopup((lie) => {
+    const hole = getCurrentHole(currentRound);
+    let distanceFt = null;
+    if (hole && hole.basket) {
+      distanceFt = haversineFeet(markThrowPendingLatLng.lat, markThrowPendingLatLng.lng, hole.basket.lat, hole.basket.lng);
+    }
+    const zone = classifyThrowZone(distanceFt);
+    const holeNumber = hole ? hole.number : null;
+    const throwNumber = currentRoundThrows.filter(t => t.holeNumber === holeNumber).length + 1;
+
+    currentRoundThrows.push({
+      mode: 'round',
+      courseId: currentRound.courseId,
+      courseName: currentRound.courseName,
+      date: new Date().toISOString(),
+      holeNumber,
+      throwNumber,
+      lat: markThrowPendingLatLng.lat,
+      lng: markThrowPendingLatLng.lng,
+      distanceFromBasketFt: distanceFt,
+      lie,
+      zone
+    });
+
+    if (markThrowPendingMarker) {
+      markThrowPendingMarker.setIcon(makeThrowMarkIcon(lie));
+      markThrowPendingMarker.dragging.disable();
+    }
+    markThrowPendingMarker = null;
+    markThrowPendingLatLng = null;
+    resetMarkThrowUI();
+    showGenericModal('Throw marked' + (distanceFt != null ? ' \u2014 ' + Math.round(distanceFt) + ' ft from the basket' : '') + (zone ? ' (' + zone.toUpperCase() + ')' : '') + '.');
+  });
+}
+
+function handleCancelThrowMark() {
+  if (markThrowPendingMarker) { mapZoomMap.removeLayer(markThrowPendingMarker); markThrowPendingMarker = null; }
+  markThrowPendingLatLng = null;
+  resetMarkThrowUI();
+}
+
+function resetMarkThrowUI() {
+  document.getElementById('mark-throw-bar').classList.add('hide');
+  document.getElementById('mark-throw-btn').classList.remove('hide');
+  document.getElementById('mark-throw-status').textContent = '';
+}
+
+// Classifies a score relative to par into a shape+colors, or null for
+// par (shown as a plain number, no shape). Hole-in-one takes priority
+// over whatever eagle/albatross the diff-from-par would otherwise
+// suggest, since it's called out as its own special case regardless
+// of the hole's par. Shared by all three scorecard renderers (live
+// scorecard, the Round Complete summary, and As You Play's own).
+function classifyScoreShape(strokes, par) {
+  if (strokes == null) return null;
+  if (strokes === 1) return { shape: 'circle', bg: '#FF2D95', color: '#000' }; // Hole in One
+  const diff = strokes - (Number(par) || 3);
+  if (diff === -1) return { shape: 'circle', bg: '#038C7F', color: '#fff' };   // Birdie
+  if (diff === -2) return { shape: 'circle', bg: '#0080FF', color: '#fff' };   // Eagle
+  if (diff <= -3) return { shape: 'circle', bg: '#FFD400', color: '#000' };    // Albatross+
+  if (diff === 1) return { shape: 'hexagon', bg: '#c00', color: '#fff' };      // Bogey
+  if (diff === 2) return { shape: 'hexagon', bg: '#800080', color: '#fff' };   // Double Bogey
+  if (diff >= 3) return { shape: 'hexagon', bg: '#000', color: '#fff' };       // Triple+
+  return null; // exactly par
+}
+
+// For the static (string-built) scorecards — Round Complete summary
+// and As You Play's own — where cells are plain HTML, not live DOM
+// elements that need updating on score change.
+function getScoreCellHTML(strokes, par) {
+  if (strokes == null) return '';
+  const info = classifyScoreShape(strokes, par);
+  if (!info) return String(strokes);
+  return '<span class="score-shape score-shape-' + info.shape + '" style="background:' + info.bg + ';color:' + info.color + ';">' + strokes + '</span>';
+}
+
+// For the live, interactive scorecard's .score-display element, which
+// gets restyled in place every time the player picks a new score
+// rather than being rebuilt from an HTML string.
+function applyScoreShapeStyling(el, strokes, par) {
+  el.classList.remove('score-shape', 'score-shape-circle', 'score-shape-hexagon');
+  el.style.background = '';
+  el.style.color = '';
+  const info = classifyScoreShape(strokes, par);
+  if (info) {
+    el.classList.add('score-shape', 'score-shape-' + info.shape);
+    el.style.background = info.bg;
+    el.style.color = info.color;
+  }
 }
 
 function buildScorecard(round) {
@@ -618,13 +827,17 @@ function buildHoleTable(round, holesSubset, offset) {
       const display = document.createElement('span');
       display.className = 'score-display';
       display.textContent = existing != null ? existing : 0;
-      if (existing != null) display.classList.add('has-score');
+      if (existing != null) {
+        display.classList.add('has-score');
+        applyScoreShapeStyling(display, existing, par);
+      }
 
       select.addEventListener('change', () => {
         const value = Number(select.value);
         player.scores[holeNumber] = value;
         display.textContent = value;
         display.classList.add('has-score');
+        applyScoreShapeStyling(display, value, par);
         renderScorecardTotals(round);
         followMapToCurrentHole();
         saveInProgressRound();
@@ -664,9 +877,13 @@ function buildHoleTable(round, holesSubset, offset) {
   // Second row only appears at all if at least one hole on the course
   // has a 2nd-tee length recorded — holes without one just show a dash
   // rather than the row vanishing per-hole (which would misalign the
-  // columns against the header row above it).
+  // columns against the header row above it). Also respects the
+  // current 2nd Tees map toggle, same as the map markers/lines it's
+  // describing — hidden there means hidden here too.
   if (holesSubset.some(h => h.secondLength)) {
     const secondFootRow = tfoot.insertRow();
+    secondFootRow.className = 'scorecard-second-tee-row';
+    if (!secondTeesVisible) secondFootRow.classList.add('hide');
     const secondFootLabelCell = secondFootRow.insertCell();
     secondFootLabelCell.textContent = '2nd Tee Length / Par';
     holesSubset.forEach(h => {
@@ -757,7 +974,7 @@ function buildRoundSummaryScorecard(round, totalPar) {
     const diff = total - totalPar;
     const diffText = diff === 0 ? 'E' : (diff > 0 ? '+' + diff : String(diff));
     html += '<tr><th>' + p.name + '</th>' +
-      holes.map(h => '<td>' + (p.scores[h.number] != null ? p.scores[h.number] : '\u2014') + '</td>').join('') +
+      holes.map(h => '<td>' + (p.scores[h.number] != null ? getScoreCellHTML(p.scores[h.number], h.par) : '\u2014') + '</td>').join('') +
       '<td>' + total + ' (' + diffText + ')</td></tr>';
   });
 
@@ -793,7 +1010,10 @@ async function finishRound() {
       };
     })
   };
-  await addRound(db, roundRecord);
+  const savedRoundId = await addRound(db, roundRecord);
+  if (currentRoundThrows.length > 0) {
+    await addThrowMarksBulk(db, currentRoundThrows.map(t => Object.assign({}, t, { roundId: savedRoundId })));
+  }
   await recomputeFlightRating();
   clearInProgressRound();
 

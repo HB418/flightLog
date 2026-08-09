@@ -655,6 +655,31 @@ body.dark-mode .score-select option {
 body.dark-mode .score-display.has-score {
   color: var(--orange);
 }
+/* Score shapes (par-relative): birdie/eagle/albatross/hole-in-one as
+   circles, bogey/double-bogey/worse as hexagons. Sized to fill the
+   whole cell — .score-display and the summary-table <td> shapes both
+   already take up their full container, so no extra sizing needed
+   here beyond making the shape itself round/hexagonal. */
+.score-shape {
+  font-weight: bold;
+}
+.score-shape-circle {
+  border-radius: 50%;
+}
+.score-shape-hexagon {
+  clip-path: polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%);
+}
+/* Outside the live scorecard's absolutely-positioned .score-display,
+   shapes need their own explicit sizing since a plain inline <span>
+   in a table cell won't naturally fill it. */
+td .score-shape {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  margin: 0 auto;
+}
 
 .scorecard-actions {
   display: flex;

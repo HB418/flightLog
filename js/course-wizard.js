@@ -38,12 +38,21 @@ let pendingAypLng = null;
 let aypMap = null;
 let aypMapLocationTracker = null;
 let aypCurrentHoleNumber = 1;
+let aypAdvancedMode = false; // Advanced = Mark Throw becomes available; Standard = plain score entry only
 let aypHoles = []; // completed holes so far: {number, length, par, hazards, tee, basket}
 let aypTeeMarker = null;
 let aypBasketMarker = null;
 let aypTeeLatLng = null;
 let aypTeeRotation = 0;
 let aypBasketLatLng = null;
+let aypBasketCircle1 = null;
+let aypBasketCircle2 = null;
+let aypBasketCircleParked = null;
+let aypThrows = []; // buffered whole-course throws — bulk-saved to DB only once the course/round finishes.
+                     // distanceFromBasketFt/zone start null and get backfilled once the basket for that
+                     // hole is marked, since throws happen BEFORE the basket location is known here.
+let aypMarkThrowPendingMarker = null;
+let aypMarkThrowPendingLatLng = null;
 let aypPlayers = []; // player names, set up on the info screen
 let aypPlayerData = []; // [{name, scores: {holeNumber: strokes}}] — mirrors round.js's player shape so it can be saved as a real round
 let savingFlowIsAyp = false; // which Finish flow the shared save-visibility-modal should call back into
@@ -86,7 +95,10 @@ function handleAypPlayersBack() {
 
 function handleAypStartPlay() {
   document.getElementById('ayp-players-modal').classList.remove('active');
-  launchAsYouPlayScreen();
+  showRoundModeChoice((advanced) => {
+    aypAdvancedMode = advanced;
+    launchAsYouPlayScreen();
+  });
 }
 
 function renderAypPlayersList() {
@@ -157,6 +169,7 @@ function launchAsYouPlayScreen() {
 
   aypCurrentHoleNumber = 1;
   aypHoles = [];
+  aypThrows = [];
   aypPlayerData = aypPlayers.map(name => ({ name, scores: {} }));
 
   const center = [pendingAypLat, pendingAypLng];
@@ -197,6 +210,8 @@ function resetAypHoleControls() {
   document.getElementById('ayp-hazard-ob').checked = false;
   document.getElementById('ayp-mark-tee-btn').classList.remove('hide');
   document.getElementById('ayp-mark-basket-btn').classList.add('hide');
+  document.getElementById('ayp-mark-throw-btn').classList.add('hide');
+  document.getElementById('ayp-mark-throw-row').classList.add('hide');
   document.getElementById('ayp-hazards-row').classList.remove('hide');
   document.getElementById('ayp-unknown-length-row').classList.remove('hide');
   document.getElementById('ayp-length-par-row').classList.remove('hide');
@@ -208,6 +223,13 @@ function resetAypHoleControls() {
 }
 
 function handleAypMarkTee() {
+  const lengthVal = document.getElementById('ayp-hole-length-input').value.trim();
+  const unknownChecked = document.getElementById('ayp-unknown-length-checkbox').checked;
+  if (!lengthVal && !unknownChecked) {
+    document.getElementById('ayp-instructions').textContent = 'Enter the hole length, or check "Don\'t know hole length" first.';
+    return;
+  }
+
   document.getElementById('ayp-instructions').textContent = 'Getting an accurate GPS reading…';
   captureAccurateGpsPosition((pos) => {
     if (!pos) { document.getElementById('ayp-instructions').textContent = 'Enter length/par if known, then walk to the tee and press Mark Tee.'; return; }
@@ -253,7 +275,10 @@ function handleAypConfirmTee() {
   document.getElementById('ayp-unknown-length-row').classList.remove('hide');
   document.getElementById('ayp-length-par-row').classList.remove('hide');
   document.getElementById('ayp-mark-basket-btn').classList.remove('hide');
-  document.getElementById('ayp-instructions').textContent = 'Walk to the basket, then press Mark Basket.';
+  if (aypAdvancedMode) document.getElementById('ayp-mark-throw-btn').classList.remove('hide');
+  document.getElementById('ayp-instructions').textContent = aypAdvancedMode
+    ? 'Walk to the basket, then press Mark Basket. You can also Mark Throw along the way.'
+    : 'Walk to the basket, then press Mark Basket.';
   // Bar shrank back down now that the rotation row is gone — recenter
   // again on the tee so it's still positioned correctly, not just
   // wherever it ended up while the taller bar was showing.
@@ -291,7 +316,11 @@ function handleAypMarkBasket() {
     aypBasketMarker.on('drag', (ev) => {
       const ll = ev.target.getLatLng();
       aypBasketLatLng = { lat: ll.lat, lng: ll.lng };
+      updateAypBasketCircles(ll.lat, ll.lng);
+      backfillAypThrowZones();
     });
+    updateAypBasketCircles(pos.lat, pos.lng);
+    backfillAypThrowZones();
 
     const unknownLength = document.getElementById('ayp-unknown-length-checkbox').checked;
     if (unknownLength && aypTeeLatLng) {
@@ -300,6 +329,7 @@ function handleAypMarkBasket() {
     }
 
     document.getElementById('ayp-mark-basket-btn').classList.add('hide');
+    document.getElementById('ayp-mark-throw-btn').classList.add('hide');
     document.getElementById('ayp-instructions').textContent = '';
     // Score entry happens in a popup, not the bottom bar — the bar's
     // height doesn't change here, so no recenter needed on this step.
@@ -307,6 +337,108 @@ function handleAypMarkBasket() {
     document.getElementById('ayp-score-modal-title').textContent = 'Hole ' + aypCurrentHoleNumber + ' — Enter Scores';
     document.getElementById('ayp-score-modal').classList.add('active');
   });
+}
+
+// C1 (10m, magenta) / C2 (20m, blue) / Parked (3m, mustard) around
+// whichever basket is currently placed — only one hole is ever "in
+// progress" at a time in As You Play, so these three are reused/moved
+// rather than accumulating one set per hole like the regular round map.
+function updateAypBasketCircles(lat, lng) {
+  const latlng = [lat, lng];
+  if (!aypBasketCircle1) {
+    aypBasketCircle1 = L.circle(latlng, { radius: 10, color: '#FF2D95', weight: 2, opacity: c1c2Visible ? 0.85 : 0, fill: false }).addTo(aypMap);
+  } else {
+    aypBasketCircle1.setLatLng(latlng);
+  }
+  if (!aypBasketCircle2) {
+    aypBasketCircle2 = L.circle(latlng, { radius: 20, color: '#0080FF', weight: 2, opacity: c1c2Visible ? 0.85 : 0, fill: false }).addTo(aypMap);
+  } else {
+    aypBasketCircle2.setLatLng(latlng);
+  }
+  if (!aypBasketCircleParked) {
+    aypBasketCircleParked = L.circle(latlng, { radius: 3, color: '#FFD400', weight: 2, opacity: parkedVisible ? 0.85 : 0, fill: false }).addTo(aypMap);
+  } else {
+    aypBasketCircleParked.setLatLng(latlng);
+  }
+}
+
+// Throws happen while walking from the tee toward the basket, BEFORE
+// the basket's location is known — so unlike round.js's version,
+// distanceFromBasketFt/zone start null here and get filled in
+// retroactively (see backfillAypThrowZones) once the basket for this
+// hole actually gets marked/dragged.
+function backfillAypThrowZones() {
+  if (!aypBasketLatLng) return;
+  aypThrows.forEach(t => {
+    if (t.holeNumber !== aypCurrentHoleNumber) return;
+    t.distanceFromBasketFt = haversineFeet(t.lat, t.lng, aypBasketLatLng.lat, aypBasketLatLng.lng);
+    t.zone = classifyThrowZone(t.distanceFromBasketFt);
+  });
+}
+
+function handleAypMarkThrowClick() {
+  if (!aypAdvancedMode) return; // shouldn't be reachable — button is hidden in Standard mode
+  document.getElementById('ayp-mark-throw-row').classList.remove('hide');
+  document.getElementById('ayp-mark-throw-confirm-btn').classList.add('hide');
+  document.getElementById('ayp-mark-throw-cancel-btn').classList.remove('hide');
+  document.getElementById('ayp-instructions').textContent = 'Getting an accurate GPS reading\u2026';
+
+  captureAccurateGpsPosition((pos) => {
+    if (!pos) {
+      document.getElementById('ayp-instructions').textContent = 'Could not get a GPS reading. Check location permissions and try again.';
+      return;
+    }
+    aypMarkThrowPendingLatLng = pos;
+    if (aypMarkThrowPendingMarker) aypMap.removeLayer(aypMarkThrowPendingMarker);
+    aypMarkThrowPendingMarker = L.marker([pos.lat, pos.lng], { icon: makeThrowMarkIcon(null), draggable: true }).addTo(aypMap);
+    aypMarkThrowPendingMarker.on('drag', (ev) => {
+      const ll = ev.target.getLatLng();
+      aypMarkThrowPendingLatLng = { lat: ll.lat, lng: ll.lng };
+    });
+    aypMap.setView([pos.lat, pos.lng], aypMap.getZoom());
+    document.getElementById('ayp-instructions').textContent = 'Drag to correct the spot, then Confirm.';
+    document.getElementById('ayp-mark-throw-confirm-btn').classList.remove('hide');
+  });
+}
+
+function handleAypConfirmThrowMark() {
+  if (!aypMarkThrowPendingLatLng) return;
+  showThrowLiePopup((lie) => {
+    const throwNumber = aypThrows.filter(t => t.holeNumber === aypCurrentHoleNumber).length + 1;
+    let distanceFt = null;
+    let zone = null;
+    if (aypBasketLatLng) {
+      distanceFt = haversineFeet(aypMarkThrowPendingLatLng.lat, aypMarkThrowPendingLatLng.lng, aypBasketLatLng.lat, aypBasketLatLng.lng);
+      zone = classifyThrowZone(distanceFt);
+    }
+
+    aypThrows.push({
+      mode: 'ayp',
+      holeNumber: aypCurrentHoleNumber,
+      throwNumber,
+      lat: aypMarkThrowPendingLatLng.lat,
+      lng: aypMarkThrowPendingLatLng.lng,
+      distanceFromBasketFt: distanceFt, // usually null here — filled in once the basket is marked
+      lie,
+      zone
+    });
+
+    if (aypMarkThrowPendingMarker) {
+      aypMarkThrowPendingMarker.setIcon(makeThrowMarkIcon(lie));
+      aypMarkThrowPendingMarker.dragging.disable();
+    }
+    aypMarkThrowPendingMarker = null;
+    aypMarkThrowPendingLatLng = null;
+    document.getElementById('ayp-mark-throw-row').classList.add('hide');
+    document.getElementById('ayp-instructions').textContent = 'Walk to the basket, then press Mark Basket. You can also Mark Throw along the way.';
+  });
+}
+
+function handleAypCancelThrowMark() {
+  if (aypMarkThrowPendingMarker) { aypMap.removeLayer(aypMarkThrowPendingMarker); aypMarkThrowPendingMarker = null; }
+  aypMarkThrowPendingLatLng = null;
+  document.getElementById('ayp-mark-throw-row').classList.add('hide');
+  document.getElementById('ayp-instructions').textContent = 'Walk to the basket, then press Mark Basket. You can also Mark Throw along the way.';
 }
 
 function renderAypScoreInputs() {
@@ -391,7 +523,83 @@ function buildAypLiveScorecard() {
     for (let i = 1; i <= totalCols; i++) {
       const s = p.scores[i];
       if (s != null) { total += s; played++; }
-      html += '<td>' + (s != null ? s : '') + '</td>';
+      const hForPar = holeAt(i);
+      html += '<td>' + (s != null ? getScoreCellHTML(s, hForPar ? hForPar.par : 3) : '') + '</td>';
+    }
+    let totalCell = '';
+    if (played > 0) {
+      const diff = total - totalPar;
+      const diffText = diff === 0 ? 'E' : (diff > 0 ? '+' + diff : String(diff));
+      totalCell = total + ' (' + diffText + ')';
+    }
+    html += '<td>' + totalCell + '</td></tr>';
+  });
+
+  html += '</tbody></table></div>';
+  return html;
+}
+
+// Opened from the score-entry popup, in case a previous hole's score
+// needs fixing — writes straight back into aypPlayerData, which is
+// exactly the same object Finish Course reads from, so no separate
+// sync step is needed.
+function openAypEditScorecard() {
+  document.getElementById('ayp-edit-scorecard-content').innerHTML = buildAypEditableScorecard();
+  document.getElementById('ayp-edit-scorecard-modal').classList.add('active');
+
+  document.querySelectorAll('.ayp-edit-score-input').forEach(input => {
+    input.addEventListener('change', () => {
+      const holeNumber = Number(input.dataset.hole);
+      const playerIdx = Number(input.dataset.player);
+      const val = parseInt(input.value, 10);
+      if (Number.isFinite(val) && val >= 1) {
+        aypPlayerData[playerIdx].scores[holeNumber] = val;
+      }
+    });
+  });
+}
+
+function closeAypEditScorecard() {
+  document.getElementById('ayp-edit-scorecard-modal').classList.remove('active');
+}
+
+// Same layout as buildAypLiveScorecard, but every already-played hole
+// gets a real number input instead of a plain shape/number — holes not
+// played yet still show as blank, non-editable cells.
+function buildAypEditableScorecard() {
+  const totalCols = Math.max(9, aypHoles.length);
+  const holeAt = (n) => aypHoles.find(h => h.number === n);
+
+  let html = '<div style="overflow-x:auto;"><table class="round-summary-table"><thead>';
+  html += '<tr><th>Hole</th>';
+  for (let i = 1; i <= totalCols; i++) html += '<th>' + i + '</th>';
+  html += '<th>Total</th></tr>';
+
+  let totalPar = 0;
+  html += '<tr><th>Par</th>';
+  for (let i = 1; i <= totalCols; i++) {
+    const h = holeAt(i);
+    if (h) totalPar += h.par;
+    html += '<td>' + (h ? h.par : '') + '</td>';
+  }
+  html += '<td>' + (aypHoles.length ? totalPar : '') + '</td></tr>';
+  html += '</thead><tbody>';
+
+  aypPlayerData.forEach((p, playerIdx) => {
+    let total = 0;
+    let played = 0;
+    html += '<tr><th>' + p.name + '</th>';
+    for (let i = 1; i <= totalCols; i++) {
+      const h = holeAt(i);
+      const s = p.scores[i];
+      if (s != null) { total += s; played++; }
+      if (h) {
+        html += '<td><input type="number" min="1" step="1" class="ayp-edit-score-input" data-hole="' + i +
+          '" data-player="' + playerIdx + '" value="' + (s != null ? s : '') +
+          '" style="width:2.6rem;text-align:center;"/></td>';
+      } else {
+        html += '<td></td>';
+      }
     }
     let totalCell = '';
     if (played > 0) {
@@ -467,7 +675,15 @@ async function finishAsYouPlayCourse() {
     holes: aypHoles.map(h => ({ number: h.number, par: h.par })),
     players: players
   };
-  await addRound(db, roundRecord);
+  const savedRoundId = await addRound(db, roundRecord);
+  if (aypThrows.length > 0) {
+    await addThrowMarksBulk(db, aypThrows.map(t => Object.assign({}, t, {
+      roundId: savedRoundId,
+      courseId: courseId,
+      courseName: pendingAypName,
+      date: new Date().toISOString()
+    })));
+  }
   await recomputeFlightRating();
 
   handleAypClose();

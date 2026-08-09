@@ -45,9 +45,14 @@ document.addEventListener('DOMContentLoaded', function () {
   document.getElementById('ayp-close-btn')?.addEventListener('click', handleAypClose);
   document.getElementById('ayp-mark-tee-btn')?.addEventListener('click', handleAypMarkTee);
   document.getElementById('ayp-mark-basket-btn')?.addEventListener('click', handleAypMarkBasket);
+  document.getElementById('ayp-mark-throw-btn')?.addEventListener('click', handleAypMarkThrowClick);
+  document.getElementById('ayp-mark-throw-confirm-btn')?.addEventListener('click', handleAypConfirmThrowMark);
+  document.getElementById('ayp-mark-throw-cancel-btn')?.addEventListener('click', handleAypCancelThrowMark);
   document.getElementById('ayp-tee-rotation')?.addEventListener('input', handleAypTeeRotationInput);
   document.getElementById('ayp-confirm-tee-btn')?.addEventListener('click', handleAypConfirmTee);
   document.getElementById('ayp-submit-score-btn')?.addEventListener('click', handleAypSubmitScore);
+  document.getElementById('ayp-edit-scorecard-btn')?.addEventListener('click', openAypEditScorecard);
+  document.getElementById('ayp-edit-scorecard-done-btn')?.addEventListener('click', closeAypEditScorecard);
   document.getElementById('ayp-hole-complete-next-btn')?.addEventListener('click', handleAypHoleCompleteNext);
   document.getElementById('ayp-finish-btn')?.addEventListener('click', () => {
     if (aypHoles.length === 0) {
@@ -77,6 +82,18 @@ document.addEventListener('DOMContentLoaded', function () {
     document.getElementById(id)?.addEventListener('change', (e) => {
       secondTeesVisible = e.target.checked;
       applyTeeVisibilityToAllMaps();
+    });
+  });
+  ['header-map-c1c2-toggle', 'map-zoom-c1c2-toggle', 'ayp-c1c2-toggle'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', (e) => {
+      c1c2Visible = e.target.checked;
+      applyCircleVisibilityToAllMaps();
+    });
+  });
+  ['header-map-parked-toggle', 'map-zoom-parked-toggle', 'ayp-parked-toggle'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', (e) => {
+      parkedVisible = e.target.checked;
+      applyCircleVisibilityToAllMaps();
     });
   });
   document.getElementById('admin-map-entry-btn')?.addEventListener('click', openAdminPanel);
@@ -375,7 +392,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const course = await getCourseById(db, selectedCourseListId);
     if (!course) { showGenericModal('Course not found.'); return; }
     document.getElementById('course-list-modal').classList.remove('active');
-    startRound(course);
+    showRoundModeChoice((advanced) => startRound(course, advanced));
   });
 
   document.getElementById('course-list-delete-btn')?.addEventListener('click', async () => {
@@ -568,7 +585,11 @@ document.addEventListener('DOMContentLoaded', function () {
   wireDoubleTap(document.getElementById('header-map'), openMapZoomModal);
   document.getElementById('close-map-zoom-btn')?.addEventListener('click', () => {
     document.getElementById('map-zoom-modal').classList.remove('active');
+    handleCancelThrowMark();
   });
+  document.getElementById('mark-throw-btn')?.addEventListener('click', handleMarkThrowClick);
+  document.getElementById('mark-throw-confirm-btn')?.addEventListener('click', handleConfirmThrowMark);
+  document.getElementById('mark-throw-cancel-btn')?.addEventListener('click', handleCancelThrowMark);
 
   document.getElementById('view-last-round-link')?.addEventListener('click', (e) => {
     e.preventDefault();
@@ -792,7 +813,7 @@ async function loadCourseOptions() {
 
 async function handleCourseTileClick(course) {
   document.getElementById('course-list-modal').classList.remove('active');
-  startRound(course);
+  showRoundModeChoice((advanced) => startRound(course, advanced));
 }
 
 async function openCourseListModal(mode) {
